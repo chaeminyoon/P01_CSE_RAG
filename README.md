@@ -123,6 +123,8 @@ per-model constant. When the distribution carries no reliable signal — too
 few candidate pairs, fewer than two density modes, or a valley that isn't
 deep enough — it falls back to the static, model-calibrated value and says so.
 
+![dynamic threshold estimation](docs/images/dynamic-threshold.svg)
+
 ```bash
 python scripts/benchmark.py --threshold-mode dynamic
 # Output: [threshold] dynamic 0.977 (depth=0.92, n_pairs=301)

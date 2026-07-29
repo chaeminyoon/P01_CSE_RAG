@@ -111,6 +111,8 @@ python scripts/benchmark.py --duplicate-threshold 0.92 --dedup-method embedding
 밀도 모드가 둘 미만이거나, 골짜기가 충분히 깊지 않으면 — 정적(모델 보정)
 값으로 폴백하고 그 사유를 출력합니다.
 
+![동적 임계치 추정](docs/images/dynamic-threshold.svg)
+
 ```bash
 python scripts/benchmark.py --threshold-mode dynamic
 # 출력: [threshold] dynamic 0.977 (depth=0.92, n_pairs=301)
