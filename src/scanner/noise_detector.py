@@ -10,6 +10,12 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 from config import get_logger, get_settings
 
+from .dynamic_threshold import (
+    ThresholdEstimate,
+    estimate_dynamic_threshold,
+    estimate_from_all_pairs,
+)
+
 logger = get_logger("scanner.noise_detector")
 
 
@@ -42,6 +48,8 @@ class NoiseReport:
     similarity_matrix: np.ndarray
     noise_scores: np.ndarray
     document_ids: List[str]
+    resolved_threshold: Optional[float] = None
+    threshold_estimate: Optional[ThresholdEstimate] = None
 
     @property
     def total_duplicates(self) -> int:
@@ -74,17 +82,24 @@ class NoiseDetector:
         threshold: Optional[float] = None,
         method: str = "embedding",
         minhash_jaccard: float = 0.5,
+        threshold_mode: Optional[str] = None,
     ):
         """
         Initialize noise detector.
 
         Args:
-            threshold: Cosine similarity threshold for duplicates (default: from settings)
+            threshold: Cosine similarity threshold for duplicates (default: from
+                settings). In "dynamic" mode this is the fallback used when the
+                similarity distribution gives no reliable estimate.
             method: "embedding" (full O(n²) similarity matrix) or "two_stage"
                 (MinHash/LSH lexical candidates verified by embedding cosine —
                 scales ~O(n) and refuses to merge lexically-distinct documents
                 that merely share a template)
             minhash_jaccard: LSH candidate threshold for two_stage
+            threshold_mode: "static" (fixed cutoff) or "dynamic" (per-scan
+                KDE-valley estimate from the pair-similarity distribution,
+                falling back to the static value when the distribution is not
+                bimodal). Default: from settings.
         """
         settings = get_settings()
         self.threshold = threshold or settings.DUPLICATE_THRESHOLD
@@ -93,8 +108,14 @@ class NoiseDetector:
         self.method = method
         self.minhash_jaccard = minhash_jaccard
 
+        resolved_mode = threshold_mode or settings.THRESHOLD_MODE
+        if resolved_mode not in ("static", "dynamic"):
+            raise ValueError(f"Unknown threshold mode: {resolved_mode}")
+        self.threshold_mode = resolved_mode
+
         logger.info(
-            f"Initialized NoiseDetector with threshold={self.threshold}, method={method}"
+            f"Initialized NoiseDetector with threshold={self.threshold}, "
+            f"method={method}, threshold_mode={self.threshold_mode}"
         )
 
     def detect_duplicates(
@@ -125,21 +146,48 @@ class NoiseDetector:
         if progress_callback:
             progress_callback(0.1)
 
+        threshold_estimate: Optional[ThresholdEstimate] = None
+
         if self.method == "two_stage":
             if texts is None:
                 raise ValueError("two_stage dedup requires document texts")
-            pairs = self._two_stage_pairs(texts, embeddings)
+            candidates = self._candidate_cosines(texts, embeddings)
+            if self.threshold_mode == "dynamic":
+                threshold_estimate = estimate_dynamic_threshold(
+                    np.array(list(candidates.values())),
+                    fallback=self.threshold,
+                )
+            resolved_threshold = (
+                threshold_estimate.threshold if threshold_estimate else self.threshold
+            )
+            pairs = {
+                pair: cos for pair, cos in candidates.items()
+                if cos >= resolved_threshold
+            }
+            logger.info(
+                f"Two-stage dedup: {len(candidates)} lexical candidates -> "
+                f"{len(pairs)} verified by embeddings "
+                f"(threshold={resolved_threshold:.3f})"
+            )
             # 히트맵 UI용 전체 행렬은 소규모에서만 계산 (대규모 확장성 유지)
             similarity_matrix = (
                 cosine_similarity(embeddings) if n_docs <= 1000 else None
             )
         else:
             similarity_matrix = cosine_similarity(embeddings)
+            if self.threshold_mode == "dynamic" and n_docs > 1:
+                threshold_estimate = estimate_from_all_pairs(
+                    similarity_matrix[np.triu_indices(n_docs, k=1)],
+                    fallback=self.threshold,
+                )
+            resolved_threshold = (
+                threshold_estimate.threshold if threshold_estimate else self.threshold
+            )
             pairs = {
                 (i, j): float(similarity_matrix[i, j])
                 for i in range(n_docs)
                 for j in range(i + 1, n_docs)
-                if similarity_matrix[i, j] >= self.threshold
+                if similarity_matrix[i, j] >= resolved_threshold
             }
 
         if progress_callback:
@@ -163,6 +211,8 @@ class NoiseDetector:
             similarity_matrix=similarity_matrix,
             noise_scores=noise_scores,
             document_ids=document_ids,
+            resolved_threshold=resolved_threshold,
+            threshold_estimate=threshold_estimate,
         )
 
         logger.info(
@@ -173,12 +223,13 @@ class NoiseDetector:
 
         return report
 
-    def _two_stage_pairs(
+    def _candidate_cosines(
         self,
         texts: List[str],
         embeddings: np.ndarray,
     ) -> Dict[Tuple[int, int], float]:
-        """MinHash/LSH candidates verified by embedding cosine similarity."""
+        """Embedding cosine for every MinHash/LSH lexical candidate pair
+        (unfiltered — the caller applies the resolved threshold)."""
         from .minhash_dedup import find_candidate_pairs
 
         candidates = find_candidate_pairs(
@@ -190,16 +241,10 @@ class NoiseDetector:
         normalized = embeddings / (
             np.linalg.norm(embeddings, axis=1, keepdims=True) + 1e-12
         )
-        verified = {}
-        for (i, j), _jac in candidates.items():
-            cos = float(normalized[i] @ normalized[j])
-            if cos >= self.threshold:
-                verified[(i, j)] = cos
-        logger.info(
-            f"Two-stage dedup: {len(candidates)} lexical candidates -> "
-            f"{len(verified)} verified by embeddings"
-        )
-        return verified
+        return {
+            (i, j): float(normalized[i] @ normalized[j])
+            for (i, j) in candidates
+        }
 
     def _clusters_from_pairs(
         self,

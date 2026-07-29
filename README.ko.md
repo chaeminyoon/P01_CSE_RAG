@@ -100,6 +100,26 @@ python scripts/benchmark.py --duplicate-threshold 0.92 --dedup-method embedding
 #       실패 분류[cleaned]: {'fp1_missing_content': [...35개...]}
 ```
 
+### 동적 임계치 (모델별 보정 불필요)
+
+고정 컷오프 대신 `--threshold-mode dynamic`을 주면 스캔할 때마다 해당
+코퍼스의 쌍별 유사도 분포에서 임계치를 직접 추정합니다: 후보쌍 코사인에
+가우시안 KDE 밀도를 씌워 "진짜 근사중복" 모드와 "관련만 있는" 모드 사이의
+골짜기를 찾고, 가장 깊은 지점에 컷오프를 놓습니다. 통제 평가셋에서는
+0.977이 나오는데, 수동 보정값 0.985와 같은 빈 구간(0.97–0.99) 안입니다 —
+모델별 상수 없이요. 분포에 신뢰할 신호가 없으면 — 후보쌍이 너무 적거나,
+밀도 모드가 둘 미만이거나, 골짜기가 충분히 깊지 않으면 — 정적(모델 보정)
+값으로 폴백하고 그 사유를 출력합니다.
+
+```bash
+python scripts/benchmark.py --threshold-mode dynamic
+# 출력: [threshold] dynamic 0.977 (depth=0.92, n_pairs=301)
+#  또는: [threshold] static fallback 0.985 (too few pairs (12 < 30))
+```
+
+앱에서는 사이드바의 "Dynamic threshold (auto)" 체크박스, 환경 변수로는
+`.env`의 `THRESHOLD_MODE=dynamic`으로 같은 기능을 켤 수 있습니다.
+
 ## 아키텍처
 
 ```

@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     DUPLICATE_THRESHOLD: float = Field(
         default=0.92, ge=0.5, le=1.0, description="Cosine similarity threshold for duplicates"
     )
+    THRESHOLD_MODE: str = Field(
+        default="static",
+        description=(
+            "Duplicate threshold mode: 'static' (fixed/model-calibrated cutoff) "
+            "or 'dynamic' (per-scan KDE-valley estimate from the similarity "
+            "distribution, falling back to the static value when the "
+            "distribution is not bimodal)"
+        ),
+    )
     MIN_SENTENCE_LENGTH: int = Field(
         default=10, ge=1, description="Minimum sentence length in characters"
     )
@@ -95,6 +104,13 @@ class Settings(BaseSettings):
         valid_dimensions = [256, 384, 512, 768, 1024]
         if v not in valid_dimensions:
             raise ValueError(f"EMBED_DIMENSION must be one of {valid_dimensions}")
+        return v
+
+    @field_validator("THRESHOLD_MODE")
+    @classmethod
+    def validate_threshold_mode(cls, v: str) -> str:
+        if v not in ("static", "dynamic"):
+            raise ValueError("THRESHOLD_MODE must be 'static' or 'dynamic'")
         return v
 
     @field_validator("EMBEDDING_BACKEND")

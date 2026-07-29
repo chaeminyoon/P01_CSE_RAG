@@ -29,8 +29,15 @@ class ScanResult:
 
     @property
     def summary(self) -> Dict:
+        estimate = self.noise_report.threshold_estimate
         return {
             "total_documents": self.total_documents,
+            "duplicate_threshold": (
+                f"{self.noise_report.resolved_threshold:.3f}"
+                f" ({'dynamic' if estimate and estimate.is_dynamic else 'static'})"
+                if self.noise_report.resolved_threshold is not None
+                else "n/a"
+            ),
             "duplicate_clusters": len(self.noise_report.duplicate_clusters),
             "documents_in_duplicates": self.noise_report.total_duplicates,
             "duplicate_percentage": f"{self.noise_report.duplicate_percentage:.1f}%",
@@ -70,6 +77,7 @@ class DataQualityScanner:
         cleaner: Optional[DataCleaner] = None,
         duplicate_threshold: Optional[float] = None,
         dedup_method: str = "two_stage",
+        threshold_mode: Optional[str] = None,
     ):
         """
         Initialize the scanner with optional custom components.
@@ -82,6 +90,9 @@ class DataQualityScanner:
             duplicate_threshold: Cosine threshold for near-duplicate merging.
                 When None, uses the embedding provider's model-calibrated
                 recommendation (similarity scales differ across models).
+            threshold_mode: "static" (fixed cutoff) or "dynamic" (per-scan
+                estimate from the similarity distribution; the static value
+                remains the fallback). Default: from settings.
         """
         self.embedder = embedding_provider or get_embedding_provider()
 
@@ -91,13 +102,16 @@ class DataQualityScanner:
             else self.embedder.recommended_duplicate_threshold
         )
         self.noise_detector = noise_detector or NoiseDetector(
-            threshold=resolved_threshold, method=dedup_method
+            threshold=resolved_threshold,
+            method=dedup_method,
+            threshold_mode=threshold_mode,
         )
         self.text_analyzer = text_analyzer or TextAnalyzer()
         self.cleaner = cleaner or DataCleaner(duplicate_threshold=resolved_threshold)
 
         logger.info(
-            f"Initialized DataQualityScanner (duplicate_threshold={resolved_threshold})"
+            f"Initialized DataQualityScanner (duplicate_threshold={resolved_threshold}, "
+            f"threshold_mode={self.noise_detector.threshold_mode})"
         )
 
     def scan(

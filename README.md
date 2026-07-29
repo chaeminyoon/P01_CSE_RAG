@@ -111,6 +111,27 @@ python scripts/benchmark.py --duplicate-threshold 0.92 --dedup-method embedding
 #         failure classification[cleaned]: {'fp1_missing_content': [...35...]}
 ```
 
+### Dynamic threshold (no per-model calibration)
+
+Instead of a fixed cutoff, `--threshold-mode dynamic` estimates the duplicate
+threshold per scan from the corpus's own pair-similarity distribution: a
+Gaussian-KDE density over the candidate-pair cosines exposes the valley
+between the near-duplicate mode and the merely-related mode, and the cutoff
+lands at its deepest point. On the controlled eval corpus this finds 0.977 —
+inside the same empty gap (0.97–0.99) as the hand-calibrated 0.985 — with no
+per-model constant. When the distribution carries no reliable signal — too
+few candidate pairs, fewer than two density modes, or a valley that isn't
+deep enough — it falls back to the static, model-calibrated value and says so.
+
+```bash
+python scripts/benchmark.py --threshold-mode dynamic
+# Output: [threshold] dynamic 0.977 (depth=0.92, n_pairs=301)
+#     or: [threshold] static fallback 0.985 (too few pairs (12 < 30))
+```
+
+The same option is available in the app (sidebar → "Dynamic threshold
+(auto)") and via `THRESHOLD_MODE=dynamic` in `.env`.
+
 ## Architecture
 
 ```

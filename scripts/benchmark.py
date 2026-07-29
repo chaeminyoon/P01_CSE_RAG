@@ -244,6 +244,11 @@ def main():
     parser.add_argument("--duplicate-threshold", type=float, default=None,
                         help="Override the model-calibrated duplicate threshold "
                              "(e.g. 0.92 to reproduce the over-merge failure case)")
+    parser.add_argument("--threshold-mode", default=None,
+                        choices=["static", "dynamic"],
+                        help="'dynamic' estimates the cutoff per scan from the "
+                             "similarity distribution (KDE valley), falling back "
+                             "to the static value when no bimodal signal exists")
     parser.add_argument("--out", default="reports")
     args = parser.parse_args()
 
@@ -255,10 +260,19 @@ def main():
     scanner = DataQualityScanner(
         dedup_method=args.dedup_method,
         duplicate_threshold=args.duplicate_threshold,
+        threshold_mode=args.threshold_mode,
     )
     scan_result, cleaned_result = scanner.scan_and_clean(
         documents=documents, strategy=CleaningStrategy(args.strategy)
     )
+    estimate = scan_result.noise_report.threshold_estimate
+    if estimate is not None:
+        if estimate.is_dynamic:
+            print(f"[threshold] dynamic {estimate.threshold:.3f} "
+                  f"(depth={estimate.separation:.2f}, n_pairs={estimate.n_pairs})")
+        else:
+            print(f"[threshold] static fallback {estimate.threshold:.3f} "
+                  f"({estimate.fallback_reason})")
     print(f"[scan+clean] {time.time()-t0:.1f}s   "
           f"{cleaned_result.original_count} -> {cleaned_result.cleaned_count} docs "
           f"(removed {cleaned_result.removed_count})")

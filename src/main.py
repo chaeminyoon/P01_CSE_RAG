@@ -142,8 +142,19 @@ def render_sidebar():
             st.session_state.recommended_threshold = (
                 get_embedding_provider().recommended_duplicate_threshold
             )
+        dynamic_threshold = st.checkbox(
+            "Dynamic threshold (auto)",
+            value=st.session_state.get("dynamic_threshold", False),
+            help=(
+                "Estimate the duplicate cutoff per scan from the corpus's own "
+                "similarity distribution (KDE valley detection). Falls back to "
+                "the slider value when the distribution gives no clear signal."
+            ),
+        )
+        st.session_state.dynamic_threshold = dynamic_threshold
+
         duplicate_threshold = st.slider(
-            "Duplicate Threshold",
+            "Duplicate Threshold" + (" (fallback)" if dynamic_threshold else ""),
             min_value=0.80,
             max_value=0.999,
             value=st.session_state.recommended_threshold,
@@ -311,7 +322,12 @@ def render_scan_page():
 
             try:
                 scanner = DataQualityScanner(
-                    duplicate_threshold=st.session_state.get("duplicate_threshold")
+                    duplicate_threshold=st.session_state.get("duplicate_threshold"),
+                    threshold_mode=(
+                        "dynamic"
+                        if st.session_state.get("dynamic_threshold")
+                        else "static"
+                    ),
                 )
                 scan_result, cleaned_result = scanner.scan_and_clean(
                     documents=st.session_state.documents,
@@ -358,6 +374,25 @@ def render_scan_page():
                 "Quality Issues",
                 scan_result.text_analysis.total_issues,
             )
+
+        estimate = scan_result.noise_report.threshold_estimate
+        if scan_result.noise_report.resolved_threshold is not None:
+            if estimate is not None and estimate.is_dynamic:
+                st.caption(
+                    f"Duplicate threshold: {estimate.threshold:.3f} — estimated "
+                    f"dynamically from {estimate.n_pairs} candidate pairs "
+                    f"(valley depth={estimate.separation:.2f})"
+                )
+            elif estimate is not None:
+                st.caption(
+                    f"Duplicate threshold: {estimate.threshold:.3f} — static "
+                    f"fallback ({estimate.fallback_reason})"
+                )
+            else:
+                st.caption(
+                    "Duplicate threshold: "
+                    f"{scan_result.noise_report.resolved_threshold:.3f} (static)"
+                )
 
         st.divider()
 
